@@ -36,11 +36,7 @@ class Capability(IntFlag):
 
     CHAT = 1
     IMAGE = 2
-    IMAGE_EDIT = 4
-    VIDEO = 8
-    VOICE = 16
-    ASSET = 32
-    CONSOLE_CHAT = 64  # 通过 console.x.ai/v1/responses 路由
+    VIDEO = 4
 
 
 # Human-readable mode strings in API order.

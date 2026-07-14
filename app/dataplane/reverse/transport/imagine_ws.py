@@ -117,7 +117,12 @@ async def _stream_round(
     try:
         await ws.send_json(build_reset_message())
         await ws.send_json(build_request_message(
-            request_id, prompt, aspect_ratio, enable_nsfw, enable_pro,
+            request_id,
+            prompt,
+            aspect_ratio,
+            enable_nsfw,
+            enable_pro,
+            num_generations=needed,
         ))
     except Exception as exc:
         yield {"type": "error", "error_code": "send_failed", "error": str(exc)}

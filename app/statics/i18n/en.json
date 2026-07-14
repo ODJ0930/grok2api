@@ -137,7 +137,7 @@
       "statusPartialFailure": "Partial failure",
       "statusBatchFailed": "Failed",
       "emptyTitle": "Start with a prompt",
-      "emptyText": "Enter a prompt and images will appear here in order.",
+      "emptyText": "Generate 4, 8, or 12 images per round in Speed or Quality mode.",
       "roundLabel": "Round {n}",
       "batchFiltered": "Filtered",
       "errors": {
@@ -356,6 +356,7 @@
         "clearance": "Cloudflare Clearance",
         "retry": "Retry Policy",
         "timeouts": "Request Timeouts",
+        "cloakBrowser": "CloakBrowser Headless Bridge",
         "imageProtocol": "NSFW and Image Streaming",
         "logging": "Logging",
         "localMediaCache": "Local Media Cache"
@@ -590,6 +591,18 @@
         "videoTimeout": {
           "label": "Video Request Timeout (s)",
           "desc": "Unified timeout for video generation requests."
+        },
+        "browserBridgeEnabled": {
+          "label": "Enable CloakBrowser Bridge",
+          "desc": "Disabled by default to use the same lightweight direct transport as text and text-to-image; enable it after a video 403 or for reference-image generation."
+        },
+        "browserBridgeEndpoint": {
+          "label": "Bridge Endpoint",
+          "desc": "CloakBrowser host address reachable from Docker; Compose defaults to http://host.docker.internal:8765."
+        },
+        "browserBridgeTimeout": {
+          "label": "Bridge Timeout (s)",
+          "desc": "Maximum time to wait for headless image or video generation."
         },
         "voiceTimeout": {
           "label": "Voice Request Timeout (s)",

@@ -38,18 +38,8 @@ class ModelSpec:
     def is_image(self) -> bool:
         return bool(self.capability & Capability.IMAGE)
 
-    def is_image_edit(self) -> bool:
-        return bool(self.capability & Capability.IMAGE_EDIT)
-
     def is_video(self) -> bool:
         return bool(self.capability & Capability.VIDEO)
-
-    def is_voice(self) -> bool:
-        return bool(self.capability & Capability.VOICE)
-
-    def is_console_chat(self) -> bool:
-        """通过 console.x.ai/v1/responses 路由的模型。"""
-        return bool(self.capability & Capability.CONSOLE_CHAT)
 
     def pool_name(self) -> str:
         """Return the canonical pool string for this tier."""

@@ -1,7 +1,6 @@
 (() => {
   const VERIFY_ENDPOINT = '/webui/api/verify';
   const IMAGINE_WS_ENDPOINT = '/webui/api/imagine/ws';
-  const IMAGE_COUNT = 6;
   const PROMPT_MIN_HEIGHT = 52;
   const PROMPT_MAX_HEIGHT = 160;
   const RECONNECT_DELAY_MS = 250;
@@ -12,6 +11,7 @@
   const emptyState = document.getElementById('masonryEmpty');
   const statusEl = document.getElementById('masonryStatus');
   const aspectRatioSelect = document.getElementById('aspectRatioSelect');
+  const imageCountSelect = document.getElementById('imageCountSelect');
   const aspectRatioWrap = document.getElementById('aspectRatioWrap');
   const qualityToggle = document.getElementById('qualityToggle');
   const modeToggle = document.getElementById('modeToggle');
@@ -118,6 +118,7 @@
     sending = next;
     if (promptInput) promptInput.disabled = next;
     if (aspectRatioSelect) aspectRatioSelect.disabled = next;
+    if (imageCountSelect) imageCountSelect.disabled = next;
     qualityToggle?.querySelectorAll('.webui-masonry-toggle-btn').forEach((button) => {
       button.disabled = next;
     });
@@ -219,7 +220,7 @@
     };
   }
 
-  function createBatch(prompt, aspectRatio, quality, round) {
+  function createBatch(prompt, aspectRatio, quality, round, targetCount) {
     const wrap = document.createElement('section');
     wrap.className = 'webui-masonry-batch';
 
@@ -247,7 +248,7 @@
 
     const count = document.createElement('span');
     count.className = 'webui-masonry-batch-chip is-count';
-    count.textContent = `0/${IMAGE_COUNT}`;
+    count.textContent = `0/${targetCount}`;
 
     const state = document.createElement('span');
     state.className = 'webui-masonry-batch-chip is-state';
@@ -267,7 +268,7 @@
     grid.className = 'webui-masonry-grid';
     grid.style.setProperty('--tile-aspect', aspectRatioCss(aspectRatio));
 
-    const slots = Array.from({ length: IMAGE_COUNT }, (_, index) => createSlot(index + 1));
+    const slots = Array.from({ length: targetCount }, (_, index) => createSlot(index + 1));
     slots.forEach((slot) => {
       renderSlot(slot);
       grid.appendChild(slot.tile);
@@ -288,6 +289,7 @@
       prompt,
       aspectRatio,
       quality,
+      targetCount,
       completed: false,
       failed: false,
       finalized: false,
@@ -299,7 +301,7 @@
   function updateBatchMeta(batch) {
     const completed = batch.readyCount;
     const filtered = batch.filteredCount;
-    batch.count.textContent = `${completed}/${IMAGE_COUNT}`;
+    batch.count.textContent = `${completed}/${batch.targetCount}`;
 
     if (!batch.finalized) {
       batch.state.dataset.state = 'generating';
@@ -307,13 +309,13 @@
       return;
     }
 
-    if (completed >= IMAGE_COUNT) {
+    if (completed >= batch.targetCount) {
       batch.state.dataset.state = 'success';
       batch.state.textContent = text('webui.masonry.statusSuccess', '生成成功');
       return;
     }
 
-    if (completed > 0 || (completed === 0 && filtered > 0 && filtered < IMAGE_COUNT)) {
+    if (completed > 0 || (completed === 0 && filtered > 0 && filtered < batch.targetCount)) {
       batch.state.dataset.state = 'partial';
       batch.state.textContent = text('webui.masonry.statusPartialFailure', '部分失败');
       return;
@@ -431,12 +433,13 @@
     if (countsChanged || payload.type !== 'progress') updateBatchMeta(batch);
   }
 
-  function createStreamState(prompt, aspectRatio, quality, mode) {
+  function createStreamState(prompt, aspectRatio, quality, mode, count) {
     return {
       prompt,
       aspectRatio,
       quality,
       mode,
+      count,
       keepRunning: true,
       userStopped: false,
       failed: false,
@@ -520,7 +523,7 @@
 
       if (payload.type === 'progress' || payload.type === 'image' || payload.type === 'moderated') {
         syncBatch(batch, payload);
-        setStatus(`${text('webui.masonry.statusGenerating', '生成中…')} ${batch.readyCount}/${IMAGE_COUNT} · ${formatRoundLabel(batch.round)}`, 'running');
+        setStatus(`${text('webui.masonry.statusGenerating', '生成中…')} ${batch.readyCount}/${batch.targetCount} · ${formatRoundLabel(batch.round)}`, 'running');
         return;
       }
 
@@ -604,7 +607,7 @@
 
       state.batchIndex += 1;
       state.currentRunId = '';
-      state.currentBatch = createBatch(state.prompt, state.aspectRatio, state.quality, state.batchIndex);
+      state.currentBatch = createBatch(state.prompt, state.aspectRatio, state.quality, state.batchIndex, state.count);
       setStatus(`${text('webui.masonry.statusGenerating', '生成中…')} · ${formatRoundLabel(state.batchIndex)}`, 'running');
 
       try {
@@ -613,7 +616,7 @@
           prompt: state.prompt,
           aspect_ratio: state.aspectRatio,
           quality: state.quality,
-          count: IMAGE_COUNT,
+          count: state.count,
         }));
       } catch {
         void connectSocket();
@@ -660,7 +663,8 @@
     const aspectRatio = aspectRatioSelect?.value || '2:3';
     const quality = readToggleValue(qualityToggle, 'speed') === 'quality' ? 'quality' : 'speed';
     const mode = readToggleValue(modeToggle, 'single') === 'continuous' ? 'continuous' : 'single';
-    streamState = createStreamState(prompt, aspectRatio, quality, mode);
+    const count = Math.max(1, Math.min(12, Number(imageCountSelect?.value) || 4));
+    streamState = createStreamState(prompt, aspectRatio, quality, mode, count);
     setSending(true);
     setStatus(text('webui.masonry.statusConnecting', '连接中…'), 'connecting');
     promptInput.value = '';

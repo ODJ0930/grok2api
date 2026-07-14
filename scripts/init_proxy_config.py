@@ -34,24 +34,10 @@ if not CONFIG_PATH.exists():
     print("[init-config] Created config.toml with proxy settings")
 else:
     content = CONFIG_PATH.read_text()
-    if "privoxy" not in content:
-        # 替换已有的 proxy 配置段，或追加
-        import re
-        # 移除旧的 proxy.egress 和 proxy.clearance 段
-        content = re.sub(
-            r'\[proxy\.egress\].*?(?=\[|\Z)',
-            '',
-            content,
-            flags=re.DOTALL,
-        )
-        content = re.sub(
-            r'\[proxy\.clearance\].*?(?=\[|\Z)',
-            '',
-            content,
-            flags=re.DOTALL,
-        )
+    if "[proxy.egress]" not in content:
         content = content.rstrip() + "\n" + PROXY_CONFIG.strip() + "\n"
         CONFIG_PATH.write_text(content)
-        print("[init-config] Updated config.toml with proxy settings")
+        print("[init-config] Added missing proxy settings")
     else:
-        print("[init-config] Proxy settings already present, skipping")
+        # Preserve third-party egress settings supplied by the operator.
+        print("[init-config] Existing proxy settings preserved")

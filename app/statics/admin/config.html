@@ -687,6 +687,40 @@ const SCHEMA_DEF = [
         ]
       },
       {
+        title: 'CloakBrowser 无头桥接', titleKey: 'config.schema.groups.cloakBrowser',
+        section: 'video',
+        fields: [
+          {
+            key: 'browser_enabled',
+            label: '启用 CloakBrowser 桥接',
+            labelKey: 'config.schema.fields.browserBridgeEnabled.label',
+            type: 'bool',
+            desc: '默认关闭并使用文案/纯文生图相同的轻量直连接口；视频实测返回 403 或使用参考图生成时再开启。',
+            descKey: 'config.schema.fields.browserBridgeEnabled.desc',
+          },
+          {
+            key: 'browser_endpoint',
+            label: '桥接服务地址',
+            labelKey: 'config.schema.fields.browserBridgeEndpoint.label',
+            type: 'text',
+            wide: true,
+            desc: 'Docker 内访问宿主机 CloakBrowser 的地址，Compose 默认使用 http://host.docker.internal:8765。',
+            descKey: 'config.schema.fields.browserBridgeEndpoint.desc',
+            showIf: 'video.browser_enabled',
+          },
+          {
+            key: 'browser_timeout',
+            label: '桥接超时（秒）',
+            labelKey: 'config.schema.fields.browserBridgeTimeout.label',
+            type: 'number',
+            min: 60,
+            desc: '等待无头浏览器完成图片或视频生成的最长时间。',
+            descKey: 'config.schema.fields.browserBridgeTimeout.desc',
+            showIf: 'video.browser_enabled',
+          },
+        ]
+      },
+      {
         title: '重试策略', titleKey: 'config.schema.groups.retry',
         section: 'retry',
         fields: [

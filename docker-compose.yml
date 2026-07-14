@@ -1,9 +1,13 @@
 services:
   grok2api:
     container_name: grok2api
-    image: ghcr.io/jiujiu532/grok2api:latest
+    build:
+      context: .
+    image: grok2api-local:latest
     ports:
       - "${HOST_PORT:-8000}:${SERVER_PORT:-8000}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       TZ: Asia/Shanghai
       LOG_LEVEL: ${LOG_LEVEL:-INFO}

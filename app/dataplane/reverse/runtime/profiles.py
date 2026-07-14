@@ -35,19 +35,10 @@ IMAGE = OperationProfile(
     idle_timeout_s = 60.0,
 )
 
-IMAGE_EDIT = OperationProfile(
-    timeout_s      = 120.0,
-    max_retries    = 1,
-    retry_codes    = frozenset({502, 503}),
-    retry_delay_s  = 2.0,
-    idle_timeout_s = 30.0,
-)
-
 VIDEO = OperationProfile(
-    timeout_s      = 60.0,
-    max_retries    = 1,
-    retry_codes    = frozenset({502, 503, 429}),
-    retry_delay_s  = 5.0,
+    timeout_s      = 300.0,
+    max_retries    = 0,
+    idle_timeout_s = 120.0,
 )
 
 VOICE = OperationProfile(
@@ -74,7 +65,6 @@ GRPC = OperationProfile(
 PROFILES: dict[str, OperationProfile] = {
     "chat":       CHAT,
     "image":      IMAGE,
-    "image_edit": IMAGE_EDIT,
     "video":      VIDEO,
     "voice":      VOICE,
     "asset":      ASSET,
@@ -82,4 +72,4 @@ PROFILES: dict[str, OperationProfile] = {
 }
 
 
-__all__ = ["OperationProfile", "PROFILES", "CHAT", "IMAGE", "IMAGE_EDIT", "VIDEO", "VOICE", "ASSET", "GRPC"]
+__all__ = ["OperationProfile", "PROFILES", "CHAT", "IMAGE", "VIDEO", "VOICE", "ASSET", "GRPC"]

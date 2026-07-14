@@ -2,7 +2,7 @@
   const VERIFY_ENDPOINT = '/webui/api/verify';
   const MODELS_ENDPOINT = '/webui/api/models';
   const CHAT_ENDPOINT = '/webui/api/chat/completions';
-  const PREFERRED_MODEL = 'grok-4.20-0309-non-reasoning';
+  const PREFERRED_MODEL = 'grok-4.5';
   const STORE_KEY = 'grok2api_webui_chat_sessions_v1';
   const SIDEBAR_STORE_KEY = 'grok2api_webui_sidebar_collapsed_v1';
 
@@ -303,12 +303,13 @@
   function isVideoUrl(value) {
     const normalized = String(value || '').trim().toLowerCase();
     return normalized.includes('/v1/files/video')
+      || (/\/v1\/videos\/[0-9a-z_-]+\/content(?:\?|#|$)/i).test(normalized)
       || /\.(mp4|webm|mov|m4v|ogg)(\?|#|$)/.test(normalized);
   }
 
   function normalizeMediaContent(source) {
     const input = String(source || '').replace(/\[video\]\(([^)]+)\)/gi, '$1');
-    return input.replace(/^(https?:\/\/\S+|\/v1\/files\/(?:image|video)\?id=\S+|data:image\/[^\s]+)$/gm, (match) => {
+    return input.replace(/^(https?:\/\/\S+|\/v1\/files\/(?:image|video)\?id=\S+|\/v1\/videos\/[0-9a-z_-]+\/content(?:\?\S*)?|data:image\/[^\s]+)$/gim, (match) => {
       const url = match.trim();
       if (isImageUrl(url)) return `![image](${url})`;
       if (isVideoUrl(url)) return `<video controls preload="metadata" src="${escapeHtml(url)}"></video>`;

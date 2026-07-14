@@ -137,7 +137,7 @@
       "statusPartialFailure": "部分失败",
       "statusBatchFailed": "生成失败",
       "emptyTitle": "从一句提示词开始",
-      "emptyText": "输入提示词后，图片会按顺序显示在这里。",
+      "emptyText": "每轮可生成 4、8 或 12 张图片，支持速度与质量模式。",
       "roundLabel": "第 {n} 轮",
       "batchFiltered": "已过滤",
       "errors": {
@@ -356,6 +356,7 @@
         "clearance": "Cloudflare Clearance",
         "retry": "重试策略",
         "timeouts": "请求超时设置",
+        "cloakBrowser": "CloakBrowser 无头桥接",
         "imageProtocol": "NSFW 与图像协议",
         "logging": "日志配置",
         "localMediaCache": "本地媒体缓存"
@@ -590,6 +591,18 @@
         "videoTimeout": {
           "label": "视频请求超时（秒）",
           "desc": "视频生成请求的统一超时时间。"
+        },
+        "browserBridgeEnabled": {
+          "label": "启用 CloakBrowser 桥接",
+          "desc": "默认关闭并使用文案/纯文生图相同的轻量直连接口；视频实测返回 403 或使用参考图生成时再开启。"
+        },
+        "browserBridgeEndpoint": {
+          "label": "桥接服务地址",
+          "desc": "Docker 内访问宿主机 CloakBrowser 的地址，Compose 默认使用 http://host.docker.internal:8765。"
+        },
+        "browserBridgeTimeout": {
+          "label": "桥接超时（秒）",
+          "desc": "等待无头浏览器完成图片或视频生成的最长时间。"
         },
         "voiceTimeout": {
           "label": "语音请求超时（秒）",

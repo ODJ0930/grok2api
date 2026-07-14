@@ -87,6 +87,11 @@ async def messages_endpoint(req: MessagesRequest):
             f"Model {req.model!r} does not exist or you do not have access to it.",
             param="model", code="model_not_found",
         )
+    if not spec.is_chat():
+        raise ValidationError(
+            f"Model {req.model!r} is an Imagine model and is not available through /v1/messages.",
+            param="model", code="model_not_supported",
+        )
 
     if not req.messages:
         raise ValidationError("messages cannot be empty", param="messages")

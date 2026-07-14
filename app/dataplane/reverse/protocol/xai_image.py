@@ -29,8 +29,19 @@ def build_request_message(
     aspect_ratio: str  = "2:3",
     enable_nsfw:  bool = True,
     enable_pro:   bool = False,
+    num_generations: int = 1,
 ) -> dict[str, Any]:
-    """Build the image generation request message."""
+    """Build a current ``/imagine`` image-generation request.
+
+    The current Grok web UI has two image modes only.  It encodes speed as
+    ``enable_pro=false`` and quality as ``enable_pro=true``; quality requests
+    additionally set ``skip_upsampler``.  ``num_generations`` mirrors the UI's
+    ``num_generations`` property instead of opening the historical fixed-size
+    image batches.
+    """
+    # The current Imagine picker offers Auto, x4, x8 and x12 for both speed
+    # and quality.  The API keeps an explicit numeric form and caps at 12.
+    count = max(1, min(int(num_generations), 12))
     return {
         "type": "conversation.item.create",
         "timestamp": int(time.time() * 1000),
@@ -44,11 +55,12 @@ def build_request_message(
                     "section_count":       0,
                     "is_kids_mode":        False,
                     "enable_nsfw":         enable_nsfw,
-                    "skip_upsampler":      False,
+                    "skip_upsampler":      enable_pro,
                     "enable_side_by_side": True,
                     "is_initial":          False,
                     "aspect_ratio":        aspect_ratio,
                     "enable_pro":          enable_pro,
+                    "num_generations":     count,
                 },
             }],
         },

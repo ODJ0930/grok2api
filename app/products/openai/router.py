@@ -1,28 +1,25 @@
 """OpenAI-compatible API router (/v1/*)."""
 
-import base64
-import binascii
-import mimetypes
-from typing import Annotated, AsyncGenerator, AsyncIterable, Literal
+from typing import AsyncGenerator, AsyncIterable
 
 import orjson
-from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse, FileResponse
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from app.control.account.state_machine import is_manageable
 from app.platform.auth.middleware import verify_api_key
-from app.platform.errors import AppError, ValidationError
+from app.platform.errors import AppError, ErrorKind, ValidationError
 from app.platform.logging.logger import logger
-from app.platform.storage import image_files_dir, video_files_dir
+from app.platform.storage import image_files_dir
 from app.control.model import registry as model_registry
 from app.control.model.spec import ModelSpec
 from app.control.account.quota_defaults import supports_mode
 from .schemas import (
     ChatCompletionRequest,
     ImageGenerationRequest,
-    VideoConfig,
     ImageConfig,
     ResponsesCreateRequest,
+    VideoConfig,
 )
 from .chat import completions as chat_completions
 
@@ -33,7 +30,6 @@ _TAG_CHAT = "OpenAI - Chat"
 _TAG_RESPONSES = "OpenAI - Responses"
 _TAG_IMAGES = "OpenAI - Images"
 _TAG_VIDEOS = "OpenAI - Videos"
-_TAG_FILES = "OpenAI - Files"
 
 
 async def _available_pools(request: Request) -> frozenset[str]:
@@ -142,8 +138,6 @@ _VALID_ROLES = {"developer", "system", "user", "assistant", "tool"}
 _USER_BLOCK_TYPES = {"text", "image_url", "input_audio", "file"}
 _ALLOWED_SIZES = {"1280x720", "720x1280", "1792x1024", "1024x1792", "1024x1024"}
 _EFFORT_VALUES = {"none", "minimal", "low", "medium", "high", "xhigh"}
-_LITE_IMAGE_MODELS = {"grok-imagine-image-lite"}
-
 
 def _validate_chat(req: ChatCompletionRequest) -> None:
     from app.platform.errors import ValidationError
@@ -176,44 +170,10 @@ def _validate_chat(req: ChatCompletionRequest) -> None:
         )
 
 
-def _validate_image_n(model_name: str, n: int, *, param: str) -> None:
-    max_n = 4 if model_name in _LITE_IMAGE_MODELS else 10
-    if not (1 <= n <= max_n):
-        raise ValidationError(
-            f"n must be between 1 and {max_n} for model {model_name!r}",
-            param=param,
-        )
-
-
-def _validate_image_edit_n(n: int, *, param: str) -> None:
-    if not (1 <= n <= 2):
-        raise ValidationError("n must be between 1 and 2 for image edit", param=param)
-
-
-async def _upload_to_data_uri(upload: UploadFile, *, param: str) -> str:
-    raw = await upload.read()
-    if not raw:
-        raise ValidationError("Uploaded image cannot be empty", param=param)
-
-    mime = (
-        (upload.content_type or "").strip().lower()
-        or mimetypes.guess_type(upload.filename or "")[0]
-        or "application/octet-stream"
-    )
-    if not mime.startswith("image/"):
-        raise ValidationError("Uploaded file must be an image", param=param)
-
-    try:
-        blob_b64 = base64.b64encode(raw).decode("ascii")
-    except (ValueError, TypeError, binascii.Error) as exc:
-        raise ValidationError("Failed to encode uploaded image", param=param) from exc
-    return f"data:{mime};base64,{blob_b64}"
-
-
 @router.post(
     "/chat/completions", tags=[_TAG_CHAT], dependencies=[Depends(verify_api_key)]
 )
-async def chat_completions_endpoint(req: ChatCompletionRequest):
+async def chat_completions_endpoint(req: ChatCompletionRequest, request: Request):
     _validate_chat(req)
     from app.platform.config.snapshot import get_config
 
@@ -233,29 +193,14 @@ async def chat_completions_endpoint(req: ChatCompletionRequest):
 
     try:
         # Dispatch by model capability.
-        if spec.is_image_edit():
-            from .images import edit as img_edit
-
-            cfg = req.image_config or ImageConfig()
-            _validate_image_edit_n(cfg.n or 1, param="image_config.n")
-            result = await img_edit(
-                model=req.model,
-                messages=messages,
-                n=cfg.n or 1,
-                size=cfg.size or "1024x1024",
-                response_format=cfg.response_format or "url",
-                stream=is_stream,
-                chat_format=True,
-            )
-
-        elif spec.is_image():
+        if spec.is_image():
             from .images import generate as img_gen
+            from .reference_images import MAX_IMAGE_REFERENCES, normalize_reference_images
 
             cfg = req.image_config or ImageConfig()
             size = cfg.size or "1024x1024"
             fmt = cfg.response_format or "url"
             n = cfg.n or 1
-            _validate_image_n(req.model, n, param="image_config.n")
             # Extract prompt from last user message.
             prompt = next(
                 (
@@ -275,23 +220,30 @@ async def chat_completions_endpoint(req: ChatCompletionRequest):
                 response_format=fmt,
                 stream=is_stream,
                 chat_format=True,
+                request_base_url=str(request.base_url).rstrip("/"),
+                reference_images=await normalize_reference_images(
+                    cfg.reference_images,
+                    max_count=MAX_IMAGE_REFERENCES,
+                ),
             )
 
         elif spec.is_video():
-            from .video import completions as vid_comp
+            from .video import completions as video_completions
+            from .reference_images import MAX_VIDEO_REFERENCES, normalize_reference_images
 
-            vcfg = req.video_config or VideoConfig()
-            from .video import validate_video_length as _validate_video_length
-
-            _validate_video_length(vcfg.seconds or 6)
-            result = await vid_comp(
+            video_cfg = req.video_config or VideoConfig()
+            result = await video_completions(
                 model=req.model,
                 messages=messages,
                 stream=is_stream,
-                seconds=vcfg.seconds or 6,
-                size=vcfg.size or "720x1280",
-                resolution_name=vcfg.resolution_name,
-                preset=vcfg.preset,
+                seconds=video_cfg.seconds or 6,
+                size=video_cfg.size or "9:16",
+                aspect_ratio=video_cfg.aspect_ratio,
+                request_base_url=str(request.base_url).rstrip("/"),
+                reference_images=await normalize_reference_images(
+                    video_cfg.reference_images,
+                    max_count=MAX_VIDEO_REFERENCES,
+                ),
             )
 
         else:
@@ -385,6 +337,12 @@ async def responses_endpoint(req: ResponsesCreateRequest):
             param="model",
             code="model_not_found",
         )
+    if not spec.is_chat():
+        raise _ValidationError(
+            f"Model {req.model!r} is only available through /v1/images/generations or /v1/chat/completions.",
+            param="model",
+            code="model_not_supported",
+        )
     if not req.input:
         raise _ValidationError("input cannot be empty", param="input")
 
@@ -433,13 +391,20 @@ async def responses_endpoint(req: ResponsesCreateRequest):
 @router.post(
     "/images/generations", tags=[_TAG_IMAGES], dependencies=[Depends(verify_api_key)]
 )
-async def image_generations(req: ImageGenerationRequest):
+async def image_generations(request: Request):
+    from pydantic import ValidationError as PydanticValidationError
+    from .reference_images import MAX_IMAGE_REFERENCES, normalize_reference_images
+
+    payload = await _media_request_payload(request)
+    try:
+        req = ImageGenerationRequest.model_validate(payload)
+    except PydanticValidationError as exc:
+        raise ValidationError(str(exc)) from exc
     spec = model_registry.get(req.model)
     if spec is None or not spec.enabled or not spec.is_image():
         raise ValidationError(
             f"Model {req.model!r} is not an image model", param="model"
         )
-    _validate_image_n(req.model, req.n or 1, param="n")
 
     from .images import generate as img_gen
 
@@ -451,160 +416,157 @@ async def image_generations(req: ImageGenerationRequest):
         response_format=req.response_format or "url",
         stream=False,
         chat_format=False,
+        request_base_url=str(request.base_url).rstrip("/"),
+        reference_images=await normalize_reference_images(
+            req.reference_images,
+            max_count=MAX_IMAGE_REFERENCES,
+        ),
     )
     return JSONResponse(result)
 
 
-# ---------------------------------------------------------------------------
-# /v1/videos (OpenAI videos.create surface)
-# ---------------------------------------------------------------------------
+@router.get("/images/{image_id}", tags=[_TAG_IMAGES])
+async def serve_cached_image(image_id: str):
+    """Serve a completed Imagine asset from this gateway's local cache."""
+    import re
+
+    if not re.fullmatch(r"[0-9A-Za-z_-]{1,128}", image_id):
+        raise ValidationError("Invalid image ID", param="image_id")
+
+    for suffix, mime in (
+        (".jpg", "image/jpeg"),
+        (".jpeg", "image/jpeg"),
+        (".png", "image/png"),
+        (".webp", "image/webp"),
+        (".gif", "image/gif"),
+        (".bmp", "image/bmp"),
+    ):
+        path = image_files_dir() / f"{image_id}{suffix}"
+        if path.is_file():
+            return FileResponse(
+                path,
+                media_type=mime,
+                headers={"Cache-Control": "private, max-age=86400"},
+            )
+
+    raise AppError(
+        f"Image {image_id!r} not found",
+        kind=ErrorKind.VALIDATION,
+        code="image_not_found",
+        status=404,
+    )
 
 
-@router.post("/videos", tags=[_TAG_VIDEOS], dependencies=[Depends(verify_api_key)])
-async def videos_create(
-    model: Annotated[str, Form(...)],
-    prompt: Annotated[str, Form(...)],
-    seconds: Annotated[int, Form()] = 6,
-    size: Annotated[
-        Literal["720x1280", "1280x720", "1024x1024", "1024x1792", "1792x1024"], Form()
-    ] = "720x1280",
-    resolution_name: Annotated[Literal["480p", "720p"] | None, Form()] = None,
-    preset: Annotated[
-        Literal["fun", "normal", "spicy", "custom"] | None, Form()
-    ] = None,
-    input_reference: Annotated[
-        list[UploadFile] | None, File(alias="input_reference[]")
-    ] = None,
+@router.get("/files/image", include_in_schema=False)
+async def serve_cached_image_compat(
+    id: str = Query(..., description="Cached image ID"),
 ):
+    """Compatibility alias for clients using the former local-image path."""
+    return await serve_cached_image(id)
+
+
+# ---------------------------------------------------------------------------
+# /v1/videos (current Grok Imagine asynchronous video endpoint)
+# ---------------------------------------------------------------------------
+
+
+async def _media_request_payload(request: Request) -> dict:
+    """Accept both OpenAI-style multipart form data and JSON."""
+    content_type = request.headers.get("content-type", "").lower()
+    if "application/json" in content_type:
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise ValidationError("request body must be an object")
+        if not payload.get("reference_images"):
+            for alias in ("reference_image", "input_reference"):
+                if payload.get(alias):
+                    payload["reference_images"] = payload[alias]
+                    break
+        return payload
+    try:
+        form = await request.form()
+    except Exception as exc:
+        raise ValidationError(
+            "request body must be JSON or multipart/form-data"
+        ) from exc
+    payload: dict = {}
+    references = []
+    reference_keys = {
+        "reference_images",
+        "reference_images[]",
+        "reference_image",
+        "input_reference",
+    }
+    for key, value in form.multi_items():
+        if key in reference_keys:
+            references.append(value)
+        else:
+            payload[key] = value
+    if references:
+        payload["reference_images"] = references
+    return payload
+
+
+@router.post(
+    "/videos", tags=[_TAG_VIDEOS], dependencies=[Depends(verify_api_key)]
+)
+async def video_generations(request: Request):
     from .video import create_video
+    from .reference_images import MAX_VIDEO_REFERENCES, normalize_reference_images
 
-    references_payload = None
-    if input_reference:
-        references_payload = [
-            {"image_url": await _upload_to_data_uri(f, param="input_reference")}
-            for f in input_reference[:7]
-        ]
-
+    payload = await _media_request_payload(request)
     result = await create_video(
-        model=model or "grok-video",
-        prompt=prompt,
-        seconds=seconds,
-        size=size or "720x1280",
-        resolution_name=resolution_name,
-        preset=preset,
-        input_references=references_payload,
+        model=str(payload.get("model") or "grok-imagine-video-480p"),
+        prompt=str(payload.get("prompt") or ""),
+        seconds=payload.get("seconds", 6),
+        size=str(payload.get("size") or "9:16"),
+        aspect_ratio=(
+            str(payload["aspect_ratio"]) if payload.get("aspect_ratio") else None
+        ),
+        resolution_name=(
+            str(payload["resolution_name"])
+            if payload.get("resolution_name")
+            else None
+        ),
+        request_base_url=str(request.base_url).rstrip("/"),
+        reference_images=await normalize_reference_images(
+            payload.get("reference_images"),
+            max_count=MAX_VIDEO_REFERENCES,
+        ),
     )
     return JSONResponse(result)
 
 
 @router.get(
-    "/videos/{video_id}", tags=[_TAG_VIDEOS], dependencies=[Depends(verify_api_key)]
+    "/videos/{video_id}",
+    tags=[_TAG_VIDEOS],
+    dependencies=[Depends(verify_api_key)],
 )
-async def videos_retrieve(video_id: str):
+async def retrieve_video(video_id: str):
     from .video import retrieve
 
     return JSONResponse(await retrieve(video_id))
 
 
-@router.get(
-    "/videos/{video_id}/content",
-    tags=[_TAG_VIDEOS],
-    dependencies=[Depends(verify_api_key)],
-)
-async def videos_content(video_id: str):
+@router.get("/videos/{video_id}/content", tags=[_TAG_VIDEOS])
+async def serve_cached_video(video_id: str):
+    """Relay a completed video through this server without exposing its CDN URL."""
     from .video import content_path
 
     path = await content_path(video_id)
-    return FileResponse(path, media_type="video/mp4", filename=f"{video_id}.mp4")
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        headers={"Cache-Control": "private, max-age=86400"},
+    )
 
 
-# ---------------------------------------------------------------------------
-# /v1/images/edits (standalone image-edit endpoint)
-# ---------------------------------------------------------------------------
-
-
-@router.post(
-    "/images/edits", tags=[_TAG_IMAGES], dependencies=[Depends(verify_api_key)]
-)
-async def image_edits(
-    model: Annotated[str, Form(...)],
-    prompt: Annotated[str, Form(...)],
-    image: Annotated[list[UploadFile], File(..., alias="image[]")],
-    mask: Annotated[UploadFile | None, File()] = None,
-    n: Annotated[int, Form()] = 1,
-    size: Annotated[str, Form()] = "1024x1024",
-    response_format: Annotated[str, Form()] = "url",
+@router.get("/files/video", include_in_schema=False)
+async def serve_cached_video_compat(
+    id: str = Query(..., description="Cached video ID"),
 ):
-    spec = model_registry.get(model)
-    if spec is None or not spec.enabled or not spec.is_image_edit():
-        raise ValidationError(
-            f"Model {model!r} is not an image-edit model", param="model"
-        )
-    if mask is not None:
-        raise ValidationError("mask is not supported yet", param="mask")
-    _validate_image_edit_n(n, param="n")
-
-    from .images import edit as img_edit
-
-    image_inputs = [
-        await _upload_to_data_uri(item, param=f"image.{index}")
-        for index, item in enumerate(image)
-    ]
-    # Wrap input into a single-message conversation.
-    content = [{"type": "text", "text": prompt}]
-    content.extend(
-        {"type": "image_url", "image_url": {"url": image_input}}
-        for image_input in image_inputs
-    )
-    messages = [{"role": "user", "content": content}]
-    result = await img_edit(
-        model=model,
-        messages=messages,
-        n=n,
-        size=size,
-        response_format=response_format,
-        stream=False,
-        chat_format=False,
-    )
-    return JSONResponse(result)
-
-
-# ---------------------------------------------------------------------------
-# /v1/files/image — serve locally saved images
-# ---------------------------------------------------------------------------
-
-
-@router.get("/files/video", tags=[_TAG_FILES])
-async def serve_video(id: str = Query(..., description="Video file ID")):
-    """Serve a locally cached video by file ID."""
-    import re
-
-    if not re.fullmatch(r"[0-9a-f\-]{16,36}", id):
-        raise ValidationError("Invalid file ID", param="id")
-
-    path = video_files_dir() / f"{id}.mp4"
-    if path.exists():
-        return FileResponse(path, media_type="video/mp4")
-
-    raise ValidationError(f"Video {id!r} not found", param="id")
-
-
-@router.get("/files/image", tags=[_TAG_FILES])
-async def serve_image(id: str = Query(..., description="Image file ID")):
-    """Serve a locally cached image by file ID."""
-    import re
-
-    if not re.fullmatch(r"[0-9a-f\-]{16,36}", id):
-        raise ValidationError("Invalid file ID", param="id")
-
-    img_dir = image_files_dir()
-    for ext in (".jpg", ".png"):
-        path = img_dir / f"{id}{ext}"
-        if path.exists():
-            mime = "image/png" if ext == ".png" else "image/jpeg"
-            return FileResponse(path, media_type=mime)
-
-    raise ValidationError(f"Image {id!r} not found", param="id")
+    """Compatibility alias for clients using the former local-video path."""
+    return await serve_cached_video(id)
 
 
 __all__ = ["router"]

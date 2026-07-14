@@ -2,7 +2,7 @@
 
 import time
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.control.model import registry as model_registry
@@ -14,8 +14,6 @@ router = APIRouter(prefix="/webui/api", dependencies=[Depends(verify_webui_key)]
 
 
 def _capability_name(spec) -> str:
-    if spec.is_image_edit():
-        return "image_edit"
     if spec.is_image():
         return "image"
     if spec.is_video():
@@ -40,8 +38,8 @@ async def list_webui_models():
 
 
 @router.post("/chat/completions")
-async def webui_chat_completions(req: ChatCompletionRequest):
-    return await chat_completions_endpoint(req)
+async def webui_chat_completions(req: ChatCompletionRequest, request: Request):
+    return await chat_completions_endpoint(req, request)
 
 
 __all__ = ["router"]

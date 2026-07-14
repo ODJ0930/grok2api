@@ -1,7 +1,7 @@
 [project]
 name = "grok2api"
 version = "2.0.4.rc4"
-description = "Grok2API rebuilt with FastAPI, fully aligned with the latest web call format. Supports streaming and non-streaming chat, image generation/editing, deep thinking, token pool concurrency, and automatic load balancing."
+description = "OpenAI-compatible gateway for Grok 4.5 and current Grok Imagine image/video modes."
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
@@ -28,6 +28,11 @@ dependencies = [
     "urllib3>=2.7.0",
     "tomli-w>=1.2.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/ODJ0930/grok2api"
+Upstream = "https://github.com/jiujiu532/grok2api"
+Original = "https://github.com/chenyme/grok2api"
 
 [dependency-groups]
 dev = [

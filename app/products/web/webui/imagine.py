@@ -12,17 +12,19 @@ from app.platform.auth.middleware import get_webui_key, is_webui_enabled
 from app.platform.config.snapshot import get_config
 from app.platform.logging.logger import logger
 from app.platform.runtime.clock import now_s
-from app.products.openai.images import resolve_aspect_ratio
+from app.platform.media_urls import local_image_url
+from app.products.openai.images import cache_generated_image, resolve_aspect_ratio
 
 router = APIRouter()
 
 
-async def _acquire_token():
+async def _acquire_token(quality: str):
     from app.dataplane.account import _directory as _acct_dir
     if _acct_dir is None:
         return None, None
     from app.control.model.registry import get as get_model
-    spec = get_model("grok-imagine-image")
+    model = "grok-imagine-quality" if quality == "quality" else "grok-imagine-speed"
+    spec = get_model(model)
     if spec is None:
         return None, None
     acct = await _acct_dir.reserve(
@@ -57,6 +59,19 @@ def _websocket_token(websocket: WebSocket) -> str:
         _extract_token(websocket.headers.get("authorization"))
         or str(websocket.query_params.get("access_token") or "").strip()
     )
+
+
+def _websocket_origin(websocket: WebSocket) -> str:
+    """Build the externally visible gateway origin for WebUI asset events."""
+    host = str(websocket.headers.get("host") or "").strip()
+    if not host:
+        return ""
+    forwarded_proto = str(websocket.headers.get("x-forwarded-proto") or "").lower()
+    if forwarded_proto in {"http", "https"}:
+        scheme = forwarded_proto
+    else:
+        scheme = "https" if websocket.url.scheme == "wss" else "http"
+    return f"{scheme}://{host}"
 
 
 @router.websocket("/imagine/ws")
@@ -112,7 +127,7 @@ async def imagine_ws(websocket: WebSocket):
 
         acct = None
         try:
-            token, acct = await _acquire_token()
+            token, acct = await _acquire_token(quality)
             if not token:
                 await _send({
                     "type": "error",
@@ -134,6 +149,27 @@ async def imagine_ws(websocket: WebSocket):
                     return
                 if not isinstance(event, dict) or event.get("type") == "_meta":
                     continue
+                if event.get("is_final"):
+                    image_id = str(event.get("image_id") or "")
+                    _, _, cached = await cache_generated_image(
+                        token=token,
+                        url=str(event.get("url") or ""),
+                        blob_b64=event.get("blob") or None,
+                        image_id=image_id,
+                    )
+                    if not cached:
+                        await _send({
+                            "type": "error",
+                            "message": "Image could not be stored for local relay.",
+                            "code": "local_relay_failed",
+                            "run_id": run_id,
+                        })
+                        return
+                    event["url"] = local_image_url(
+                        image_id,
+                        _websocket_origin(websocket),
+                    )
+                    event["blob"] = ""
                 event.setdefault("run_id", run_id)
                 await _send(event)
                 if event.get("type") == "error":
@@ -203,10 +239,10 @@ async def imagine_ws(websocket: WebSocket):
                     else:
                         nsfw = bool(nsfw)
                 try:
-                    count = int(payload.get("count") or 6)
+                    count = int(payload.get("count") or 4)
                 except (TypeError, ValueError):
-                    count = 6
-                count = max(1, min(count, 6))
+                    count = 4
+                count = max(1, min(count, 12))
                 await _stop_run()
                 run_task = asyncio.create_task(_run(prompt, aspect_ratio, nsfw, count, quality))
                 continue

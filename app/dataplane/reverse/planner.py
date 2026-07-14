@@ -7,9 +7,7 @@ for a given operation.  Does NOT execute anything — pure data transform.
 from typing import Any
 
 from app.control.model.spec import ModelSpec
-from app.dataplane.reverse.runtime.endpoint_table import (
-    CHAT, MEDIA_POST, WS_IMAGINE,
-)
+from app.dataplane.reverse.runtime.endpoint_table import CHAT, WS_IMAGINE
 from .types import ReversePlan, TransportKind
 
 
@@ -32,18 +30,19 @@ _DEFAULTS: dict[TransportKind, dict[str, Any]] = {
 def build_plan(spec: ModelSpec, request: dict[str, Any] | None = None) -> ReversePlan:
     """Produce a ReversePlan for the given model spec.
 
-    ``request`` is the raw API request body — used to refine the plan
-    (e.g. detect image-edit vs image-gen) but may be ``None``.
+    ``request`` is reserved for future request-specific routing and may be
+    ``None``.  The current public surface has chat and Imagine only.
     """
     endpoint, tkind = _resolve_endpoint(spec, request or {})
     defaults = _DEFAULTS.get(tkind, _DEFAULTS[TransportKind.HTTP_JSON])
+    timeout_s = 300.0 if spec.is_video() else defaults["timeout_s"]
 
     return ReversePlan(
         endpoint        = endpoint,
         transport_kind  = tkind,
         pool_candidates = spec.pool_candidates(),
         mode_id         = int(spec.mode_id),
-        timeout_s       = defaults["timeout_s"],
+        timeout_s       = timeout_s,
         content_type    = defaults["content_type"],
     )
 
@@ -64,14 +63,7 @@ def _resolve_endpoint(
     if spec.is_image():
         return WS_IMAGINE, TransportKind.WEBSOCKET
 
-    if spec.is_image_edit():
-        return CHAT, TransportKind.HTTP_SSE
-
     if spec.is_video():
-        return MEDIA_POST, TransportKind.HTTP_JSON
-
-    if spec.is_voice():
-        # LiveKit negotiation is HTTP JSON, actual voice is WebSocket.
         return CHAT, TransportKind.HTTP_SSE
 
     # Fallback: treat as chat.
